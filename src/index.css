@@ -1,0 +1,216 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --color-primary: #059669;
+  --color-on-primary: #FFFFFF;
+  --color-primary-container: #D1FAE5;
+  --color-on-primary-container: #065F46;
+  --color-primary-hover: #047857;
+
+  --color-surface: #F1F5F9;
+  --color-on-surface: #0F172A;
+  --color-surface-card: #FFFFFF;
+  --color-on-surface-card: #0F172A;
+  --color-surface-elevated: #E2E8F0;
+  --color-on-surface-elevated: #0F172A;
+  --color-on-surface-muted: #475569;
+  --color-on-surface-subtle: #64748B;
+
+  --color-outline: #CBD5E1;
+  --color-outline-strong: #94A3B8;
+
+  --color-success: #059669;
+  --color-on-success: #FFFFFF;
+  --color-success-container: #D1FAE5;
+  --color-on-success-container: #065F46;
+
+  --color-error: #DC2626;
+  --color-on-error: #FFFFFF;
+  --color-error-container: #FEE2E2;
+  --color-on-error-container: #991B1B;
+
+  --color-warning: #D97706;
+  --color-on-warning: #FFFFFF;
+  --color-warning-container: #FEF3C7;
+  --color-on-warning-container: #92400E;
+
+  --color-info: #2563EB;
+  --color-on-info: #FFFFFF;
+  --color-info-container: #DBEAFE;
+  --color-on-info-container: #1E40AF;
+}
+
+.dark {
+  --color-primary: #10B981;
+  --color-on-primary: #002113;
+  --color-primary-container: #003824;
+  --color-on-primary-container: #6FFBBE;
+  --color-primary-hover: #26C289;
+
+  --color-surface: #0B1120;
+  --color-on-surface: #F8FAFC;
+  --color-surface-card: #151E2E;
+  --color-on-surface-card: #F8FAFC;
+  --color-surface-elevated: #1E293B;
+  --color-on-surface-elevated: #F8FAFC;
+  --color-on-surface-muted: #A5ABBF;
+  --color-on-surface-subtle: #8B90A4;
+
+  --color-outline: #283141;
+  --color-outline-strong: #3E4759;
+
+  --color-success: #10B981;
+  --color-on-success: #002113;
+  --color-success-container: #003824;
+  --color-on-success-container: #6FFBBE;
+
+  --color-error: #FF5451;
+  --color-on-error: #410004;
+  --color-error-container: #68000A;
+  --color-on-error-container: #FFDAD7;
+
+  --color-warning: #F59E0B;
+  --color-on-warning: #2A1700;
+  --color-warning-container: #472A00;
+  --color-on-warning-container: #FFDDB8;
+
+  --color-info: #4D8EFF;
+  --color-on-info: #001A42;
+  --color-info-container: #002E6A;
+  --color-on-info-container: #D8E2FF;
+}
+
+@theme inline {
+  --color-primary: var(--color-primary);
+  --color-on-primary: var(--color-on-primary);
+  --color-primary-container: var(--color-primary-container);
+  --color-on-primary-container: var(--color-on-primary-container);
+  --color-primary-hover: var(--color-primary-hover);
+
+  --color-surface: var(--color-surface);
+  --color-on-surface: var(--color-on-surface);
+  --color-surface-card: var(--color-surface-card);
+  --color-on-surface-card: var(--color-on-surface-card);
+  --color-surface-elevated: var(--color-surface-elevated);
+  --color-on-surface-elevated: var(--color-on-surface-elevated);
+  --color-on-surface-muted: var(--color-on-surface-muted);
+  --color-on-surface-subtle: var(--color-on-surface-subtle);
+
+  --color-outline: var(--color-outline);
+  --color-outline-strong: var(--color-outline-strong);
+
+  --color-success: var(--color-success);
+  --color-on-success: var(--color-on-success);
+  --color-success-container: var(--color-success-container);
+  --color-on-success-container: var(--color-on-success-container);
+
+  --color-error: var(--color-error);
+  --color-on-error: var(--color-on-error);
+  --color-error-container: var(--color-error-container);
+  --color-on-error-container: var(--color-on-error-container);
+
+  --color-warning: var(--color-warning);
+  --color-on-warning: var(--color-on-warning);
+  --color-warning-container: var(--color-warning-container);
+  --color-on-warning-container: var(--color-on-warning-container);
+
+  --color-info: var(--color-info);
+  --color-on-info: var(--color-on-info);
+  --color-info-container: var(--color-info-container);
+  --color-on-info-container: var(--color-on-info-container);
+
+  --font-display: "Inter", system-ui, -apple-system, sans-serif;
+  --font-headline: "Inter", system-ui, -apple-system, sans-serif;
+  --font-title: "Inter", system-ui, -apple-system, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, sans-serif;
+  --font-label: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --text-display-lg: 36px;
+  --text-display-lg--line-height: 44px;
+  --text-display-lg--letter-spacing: -0.75px;
+
+  --text-headline-lg: 24px;
+  --text-headline-lg--line-height: 32px;
+  --text-headline-lg--letter-spacing: -0.3px;
+
+  --text-headline-md: 20px;
+  --text-headline-md--line-height: 28px;
+  --text-headline-md--letter-spacing: -0.2px;
+
+  --text-title-lg: 18px;
+  --text-title-lg--line-height: 24px;
+  --text-title-lg--letter-spacing: -0.1px;
+
+  --text-title-md: 16px;
+  --text-title-md--line-height: 24px;
+
+  --text-body-md: 14px;
+  --text-body-md--line-height: 22px;
+
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 20px;
+
+  --text-label-lg: 14px;
+  --text-label-lg--line-height: 20px;
+
+  --text-label-md: 12px;
+  --text-label-md--line-height: 16px;
+  --text-label-md--letter-spacing: 0.2px;
+
+  --text-label-sm: 12px;
+  --text-label-sm--line-height: 16px;
+  --text-label-sm--letter-spacing: 0.4px;
+}
+
+@layer base {
+  body {
+    background-color: var(--color-surface);
+    color: var(--color-on-surface);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  input,
+  select,
+  textarea {
+    color-scheme: light;
+  }
+
+  .dark input,
+  .dark select,
+  .dark textarea {
+    color-scheme: dark;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-outline-strong);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-on-surface-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
