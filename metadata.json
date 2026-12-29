@@ -1,0 +1,6 @@
+{
+  "name": "FinTrack",
+  "description": "Painel completo de gestão financeira pessoal com dashboard interativo, controle de transações, contas, cartões, categorias, orçamentos, metas financeiras e relatórios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
