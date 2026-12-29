@@ -2,13 +2,13 @@ import {
   BarChart3,
   CreditCard,
   Flag,
-  Landmark,
   LayoutDashboard,
   LogOut,
   PieChart,
   ReceiptText,
   Settings,
   Tags,
+  TrendingDown,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -22,9 +22,9 @@ interface NavItem {
 }
 
 const PRIMARY_NAV: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Despesas', icon: TrendingDown },
+  { id: 'ganhos', label: 'Ganhos', icon: TrendingUp },
   { id: 'transacoes', label: 'Transações', icon: ReceiptText },
-  { id: 'contas', label: 'Contas', icon: Landmark },
   { id: 'cartoes', label: 'Cartões', icon: CreditCard },
   { id: 'categorias', label: 'Categorias', icon: Tags },
   { id: 'orcamentos', label: 'Orçamentos', icon: PieChart },
@@ -33,7 +33,8 @@ const PRIMARY_NAV: NavItem[] = [
 ];
 
 export const ROUTE_TITLES: Record<NavRoute, string> = {
-  dashboard: 'Dashboard',
+  dashboard: 'Despesas diárias',
+  ganhos: 'Ganhos',
   transacoes: 'Transações',
   contas: 'Contas',
   cartoes: 'Cartões',

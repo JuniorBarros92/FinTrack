@@ -1,5 +1,6 @@
 export type NavRoute =
   | 'dashboard'
+  | 'ganhos'
   | 'transacoes'
   | 'contas'
   | 'cartoes'
@@ -12,6 +13,15 @@ export type NavRoute =
 export type TransactionType = 'receita' | 'despesa';
 
 export type TransactionStatus = 'pago' | 'pendente';
+
+export const PAYMENT_METHOD_LABELS = {
+  credito: 'Cartão de crédito',
+  debito: 'Cartão de débito',
+  dinheiro: 'Dinheiro',
+  pix: 'Pix',
+} as const;
+
+export type PaymentMethod = keyof typeof PAYMENT_METHOD_LABELS;
 
 export type IconKey =
   | 'shopping_cart'
@@ -45,6 +55,8 @@ export interface Transaction {
   notes?: string;
   icon?: IconKey;
   cardId?: string;
+  paymentMethod?: PaymentMethod;
+  externalId?: string;
 }
 
 export interface Account {
@@ -61,7 +73,7 @@ export interface CreditCard {
   id: string;
   name: string;
   issuer: string;
-  brand: 'Mastercard' | 'Visa' | 'Elo';
+  brand: 'Mastercard' | 'Visa' | 'Elo' | 'Outro';
   last4: string;
   limit: number;
   usedAmount: number;
@@ -69,6 +81,15 @@ export interface CreditCard {
   dueDay: number;
   colorFrom: string;
   colorTo: string;
+  externalAccountId?: string;
+  externalItemId?: string;
+  reportedLimit?: number | null;
+  reportedAvailable?: number | null;
+  reportedBalance?: number | null;
+  reportedInvoice?: number | null;
+  reportedBillDueDate?: string | null;
+  reportedDueDate?: string | null;
+  syncedAt?: string | null;
 }
 
 export interface Category {

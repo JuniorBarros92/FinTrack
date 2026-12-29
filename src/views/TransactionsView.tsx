@@ -16,6 +16,7 @@ import {
   getPeriodLabel,
 } from '../utils/format';
 import { CategoryIcon } from '../utils/icons';
+import { PAYMENT_METHOD_LABELS } from '../types/finance';
 
 type SortKey = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
 
@@ -296,6 +297,9 @@ export function TransactionsView() {
                     Conta
                   </th>
                   <th scope="col" className="py-3 px-3 font-label text-[12px] font-medium">
+                    Pagamento
+                  </th>
+                  <th scope="col" className="py-3 px-3 font-label text-[12px] font-medium">
                     Data
                   </th>
                   <th scope="col" className="py-3 px-3 font-label text-[12px] font-medium">
@@ -345,6 +349,9 @@ export function TransactionsView() {
                       </td>
                       <td className="py-3 px-3 text-[13px] text-on-surface-muted whitespace-nowrap">
                         {tx.account}
+                      </td>
+                      <td className="py-3 px-3 text-[13px] text-on-surface-muted whitespace-nowrap">
+                        {tx.paymentMethod ? PAYMENT_METHOD_LABELS[tx.paymentMethod] : '—'}
                       </td>
                       <td className="py-3 px-3 text-[13px] text-on-surface-muted tabular-nums whitespace-nowrap">
                         {formatDateBR(tx.date)}

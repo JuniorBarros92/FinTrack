@@ -21,7 +21,7 @@ export function GoalsView() {
   const [depositGoal, setDepositGoal] = useState<Goal | null>(null);
   const [depositAmount, setDepositAmount] = useState('');
   const [recordTx, setRecordTx] = useState(false);
-  const [sourceAccount, setSourceAccount] = useState(state.accounts[0]?.name ?? 'Nubank Conta');
+  const [sourceAccount, setSourceAccount] = useState(state.accounts[0]?.name ?? '');
 
   const totalTarget = state.goals.reduce((s, g) => s + g.targetAmount, 0);
   const totalSaved = state.goals.reduce((s, g) => s + g.currentAmount, 0);

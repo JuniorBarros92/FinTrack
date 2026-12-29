@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { AVAILABLE_PERIODS, SEED_STATE } from '../data/seed';
+import { SEED_STATE } from '../data/seed';
+import { createEmptyState } from '../data/emptyState';
 import type {
   Account,
   Category,
@@ -15,6 +16,8 @@ import type {
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   dbDeleteRow,
+  dbDeleteBudget,
+  flushFinanceOutbox,
   dbInsertAccount,
   dbInsertCard,
   dbInsertCategory,
@@ -41,6 +44,7 @@ import {
 } from '../utils/auth';
 import {
   formatPercent,
+  localDateString,
   generateId,
   getMonthNameLower,
   getPeriodLabel,
@@ -48,7 +52,14 @@ import {
   getPreviousPeriod,
 } from '../utils/format';
 
-const STORAGE_KEY = 'fintrack_state_v1';
+const STORAGE_KEY = 'fintrack_state_v2:';
+function stateKey(email: string) {
+  return STORAGE_KEY + encodeURIComponent(email.trim().toLowerCase());
+}
+function currentPeriod() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
 
 interface ToastState {
   id: number;
@@ -70,6 +81,8 @@ interface FinanceContextValue {
   // Auth
   isAuthenticated: boolean;
   isSupabaseConnected: boolean;
+  isDemo: boolean;
+  reloadBankData: () => Promise<void>;
   loginWithCredentials: (
     email: string,
     password: string,
@@ -149,27 +162,36 @@ interface FinanceContextValue {
 
 const FinanceContext = createContext<FinanceContextValue | null>(null);
 
-function loadInitialState(): FinanceState {
+function loadUserState(name: string, email: string, demo = false): FinanceState {
+  const fallback = demo ? SEED_STATE : createEmptyState(name, email);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return SEED_STATE;
+    const raw = localStorage.getItem(stateKey(email));
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<FinanceState>;
-    if (!parsed || !Array.isArray(parsed.transactions)) return SEED_STATE;
+    if (!parsed || !Array.isArray(parsed.transactions)) return fallback;
     return {
-      ...SEED_STATE,
+      ...fallback,
       ...parsed,
-      profile: { ...SEED_STATE.profile, ...(parsed.profile ?? {}) },
-      notificationPrefs: { ...SEED_STATE.notificationPrefs, ...(parsed.notificationPrefs ?? {}) },
+      profile: { ...fallback.profile, ...parsed.profile },
+      notificationPrefs: { ...fallback.notificationPrefs, ...parsed.notificationPrefs },
     };
   } catch {
-    return SEED_STATE;
+    return fallback;
   }
+}
+
+function loadInitialState(): FinanceState {
+  const session = loadSession();
+  if (!session) return createEmptyState();
+
+  return loadUserState(session.name, session.email, session.isDemo);
 }
 
 function getRouteFromHash(): NavRoute {
   const hash = window.location.hash.replace('#', '').trim() as NavRoute;
   const validRoutes: NavRoute[] = [
     'dashboard',
+    'ganhos',
     'transacoes',
     'contas',
     'cartoes',
@@ -187,7 +209,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState(() => loadSession());
   const [supabaseUserId, setSupabaseUserId] = useState<string | null>(null);
   const [activeRoute, setActiveRouteState] = useState<NavRoute>(getRouteFromHash);
-  const [selectedPeriod, setSelectedPeriod] = useState<string>('2026-12');
+  const [selectedPeriod, setSelectedPeriod] = useState<string>(() => loadSession()?.isDemo ? '2026-12' : currentPeriod());
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const [isTxModalOpen, setIsTxModalOpen] = useState(false);
@@ -196,7 +218,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const persistState = useCallback((next: FinanceState): boolean => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      if (!next.profile.email) return false;
+      localStorage.setItem(stateKey(next.profile.email), JSON.stringify(next));
       return true;
     } catch {
       return false;
@@ -212,8 +235,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
     let active = true;
+    let hydration = 0;
+    let currentUserId: string | null = null;
+    let retryRemote: (() => Promise<void>) | null = null;
 
     const hydrateSupabaseUser = async (userId: string, email?: string, fullName?: string) => {
+      if (currentUserId === userId) return;
+      currentUserId = userId;
+      const request = ++hydration;
       setSupabaseUserId(userId);
       const nextSession = {
         email: email ?? '',
@@ -222,21 +251,31 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         loggedInAt: new Date().toISOString(),
       };
       setSession(nextSession);
-      const remoteData = await fetchUserFinanceState(userId, SEED_STATE.profile);
-      if (!active) return;
-      setState((prev) => ({
-        ...prev,
-        ...remoteData,
-        profile: remoteData.profile
-          ? { ...prev.profile, ...remoteData.profile }
-          : {
-              ...prev.profile,
-              email: email ?? prev.profile.email,
-              name: fullName ?? prev.profile.name,
-              firstName: (fullName ?? prev.profile.name).split(/\s+/)[0] || 'Usuário',
-            },
-      }));
+      const empty = loadUserState(nextSession.name, nextSession.email);
+      setState(empty);
+      setSelectedPeriod(currentPeriod());
+      const loadRemote = async () => {
+        if (!active || request !== hydration) return;
+        try {
+          const synced = await flushFinanceOutbox(userId);
+          if (!synced || !active || request !== hydration) return;
+          const remoteData = await fetchUserFinanceState(userId, empty.profile);
+          if (!active || request !== hydration) return;
+          retryRemote = null;
+          // Keep edits made while the remote snapshot was being loaded.
+          setState((prev) => prev === empty ? { ...empty, ...remoteData, profile: remoteData.profile ?? empty.profile } : prev);
+        } catch {
+          if (active && request === hydration) window.dispatchEvent(new Event('fintrack-sync-error'));
+        }
+      };
+      retryRemote = loadRemote;
+      await loadRemote();
+
     };
+
+    const retryLoad = () => { if (retryRemote) void retryRemote(); };
+    window.addEventListener('online', retryLoad);
+    const retryTimer = window.setInterval(retryLoad, 60000);
 
     supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
@@ -264,12 +303,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
             : undefined
         );
       } else {
+        currentUserId = null;
+        hydration++;
         setSupabaseUserId(null);
       }
     });
 
     return () => {
       active = false;
+      window.removeEventListener('online', retryLoad);
+      window.clearInterval(retryTimer);
       listener.subscription.unsubscribe();
     };
   }, []);
@@ -305,7 +348,31 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     }, 3200);
   }, []);
 
+  useEffect(() => {
+    const onError = () => showToast('Não foi possível sincronizar. As alterações pendentes serão reenviadas ao reconectar.', 'error');
+    const retry = () => { if (supabaseUserId) void flushFinanceOutbox(supabaseUserId); };
+    window.addEventListener('fintrack-sync-error', onError);
+    window.addEventListener('online', retry);
+    const timer = window.setInterval(retry, 60000);
+    return () => {
+      window.removeEventListener('fintrack-sync-error', onError);
+      window.removeEventListener('online', retry);
+      window.clearInterval(timer);
+    };
+  }, [supabaseUserId, showToast]);
+
   const dismissToast = useCallback(() => setToast(null), []);
+
+  const reloadBankData = useCallback(async () => {
+    if (!supabaseUserId) throw new Error('Entre com uma conta Supabase para sincronizar.');
+    if (!await flushFinanceOutbox(supabaseUserId)) throw new Error('Resolva a sincronização pendente antes de continuar.');
+    const remote = await fetchUserFinanceState(supabaseUserId, state.profile);
+    setState((prev) => ({
+      ...prev,
+      cards: [...prev.cards.filter((card) => !card.externalAccountId), ...(remote.cards ?? []).filter((card) => card.externalAccountId)],
+      transactions: [...prev.transactions.filter((tx) => !tx.externalId), ...(remote.transactions ?? []).filter((tx) => tx.externalId)],
+    }));
+  }, [supabaseUserId, state.profile]);
 
   const loginWithCredentials = useCallback(
     async (
@@ -359,24 +426,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       };
       saveSession(nextSession);
       setSession(nextSession);
-      setState((prev) => {
-        const firstName = result.account.name.split(/\s+/)[0] || 'Usuário';
-        const nextState: FinanceState = {
-          ...prev,
-          profile: {
-            ...prev.profile,
-            name: result.account.name,
-            firstName,
-            email: result.account.email,
-            avatarUrl:
-              prev.profile.email.toLowerCase() === result.account.email
-                ? prev.profile.avatarUrl
-                : '',
-          },
-        };
-        persistState(nextState);
-        return nextState;
-      });
+      setState(loadUserState(result.account.name, result.account.email));
+      setSelectedPeriod(currentPeriod());
       setActiveRouteState('dashboard');
       window.location.hash = 'dashboard';
       showToast(`Bem-vindo de volta, ${result.account.name.split(/\s+/)[0]}!`);
@@ -453,22 +504,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       };
       saveSession(nextSession);
       setSession(nextSession);
-      setState((prev) => {
-        const firstName = result.account.name.split(/\s+/)[0] || 'Usuário';
-        const nextState: FinanceState = {
-          ...prev,
-          profile: {
-            ...prev.profile,
-            name: result.account.name,
-            firstName,
-            email: result.account.email,
-            plan: 'Plano Pessoal',
-            avatarUrl: '',
-          },
-        };
-        persistState(nextState);
-        return nextState;
-      });
+      setState(createEmptyState(result.account.name, result.account.email));
+      setSelectedPeriod(currentPeriod());
       setActiveRouteState('dashboard');
       window.location.hash = 'dashboard';
       showToast(`Conta criada! Bem-vindo, ${result.account.name.split(/\s+/)[0]}!`);
@@ -488,21 +525,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setSupabaseUserId(null);
     saveSession(nextSession);
     setSession(nextSession);
-    setState((prev) => {
-      const nextState: FinanceState = {
-        ...prev,
-        profile: {
-          ...prev.profile,
-          name: prev.profile.name || SEED_STATE.profile.name,
-          firstName: prev.profile.firstName || SEED_STATE.profile.firstName,
-          email: prev.profile.email || SEED_STATE.profile.email,
-          plan: prev.profile.plan || SEED_STATE.profile.plan,
-          avatarUrl: prev.profile.avatarUrl || SEED_STATE.profile.avatarUrl,
-        },
-      };
-      persistState(nextState);
-      return nextState;
-    });
+    setState(loadUserState(nextSession.name, nextSession.email, true));
+    setSelectedPeriod('2026-12');
     setActiveRouteState('dashboard');
     window.location.hash = 'dashboard';
     showToast('Sessão iniciada como Rafael Mendes!');
@@ -525,10 +549,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openEditTxModal = useCallback((tx: Transaction) => {
+    if (tx.externalId) {
+      showToast('Esta transação veio do banco e será atualizada pela sincronização.', 'info');
+      return;
+    }
     setEditingTx(tx);
     setTxDefaults(null);
     setIsTxModalOpen(true);
-  }, []);
+  }, [showToast]);
 
   const closeTxModal = useCallback(() => {
     setIsTxModalOpen(false);
@@ -548,15 +576,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         transactions: [newTx, ...prev.transactions],
       }));
       if (supabaseUserId) {
-        void dbInsertTransaction(supabaseUserId, { ...tx, icon }).then((dbId) => {
-          if (!dbId) return;
-          setState((prev) => ({
-            ...prev,
-            transactions: prev.transactions.map((t) =>
-              t.id === tempId ? { ...t, id: dbId } : t
-            ),
-          }));
-        });
+        void dbInsertTransaction(supabaseUserId, { ...tx, icon }, tempId);
       }
       showToast('Transação adicionada com sucesso!');
     },
@@ -583,6 +603,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTransaction = useCallback(
     (id: string) => {
+      if (state.transactions.some((tx) => tx.id === id && tx.externalId)) {
+        showToast('Transações importadas são gerenciadas pela conexão bancária.', 'info');
+        return;
+      }
       setState((prev) => ({
         ...prev,
         transactions: prev.transactions.filter((item) => item.id !== id),
@@ -592,7 +616,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       }
       showToast('Transação removida.', 'info');
     },
-    [supabaseUserId, showToast]
+    [state.transactions, supabaseUserId, showToast]
   );
 
   // Account CRUD
@@ -604,13 +628,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         accounts: [...prev.accounts, { ...acc, id: tempId }],
       }));
       if (supabaseUserId) {
-        void dbInsertAccount(supabaseUserId, acc).then((dbId) => {
-          if (!dbId) return;
-          setState((prev) => ({
-            ...prev,
-            accounts: prev.accounts.map((a) => (a.id === tempId ? { ...a, id: dbId } : a)),
-          }));
-        });
+        void dbInsertAccount(supabaseUserId, acc, tempId);
       }
       showToast('Conta cadastrada com sucesso!');
     },
@@ -633,10 +651,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       });
       if (supabaseUserId) {
         void dbUpdateAccount(supabaseUserId, acc);
+        const old = state.accounts.find((a) => a.id === acc.id);
+        if (old && old.name !== acc.name) {
+          for (const tx of state.transactions.filter((t) => t.account === old.name)) {
+            void dbUpdateTransaction(supabaseUserId, { ...tx, account: acc.name });
+          }
+        }
       }
       showToast('Conta atualizada!');
     },
-    [supabaseUserId, showToast]
+    [state.accounts, state.transactions, supabaseUserId, showToast]
   );
 
   const deleteAccount = useCallback(
@@ -685,44 +709,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         transactions: [inTx, outTx, ...prev.transactions],
       }));
       if (supabaseUserId) {
-        void dbInsertTransaction(supabaseUserId, {
-          description: outTx.description,
-          amount: outTx.amount,
-          type: outTx.type,
-          category: outTx.category,
-          account: outTx.account,
-          date: outTx.date,
-          status: outTx.status,
-          icon: outTx.icon,
-          notes: outTx.notes,
-        }).then((dbId) => {
-          if (!dbId) return;
-          setState((prev) => ({
-            ...prev,
-            transactions: prev.transactions.map((t) =>
-              t.id === outTx.id ? { ...t, id: dbId } : t
-            ),
-          }));
-        });
-        void dbInsertTransaction(supabaseUserId, {
-          description: inTx.description,
-          amount: inTx.amount,
-          type: inTx.type,
-          category: inTx.category,
-          account: inTx.account,
-          date: inTx.date,
-          status: inTx.status,
-          icon: inTx.icon,
-          notes: inTx.notes,
-        }).then((dbId) => {
-          if (!dbId) return;
-          setState((prev) => ({
-            ...prev,
-            transactions: prev.transactions.map((t) =>
-              t.id === inTx.id ? { ...t, id: dbId } : t
-            ),
-          }));
-        });
+        void dbInsertTransaction(supabaseUserId, outTx, outTx.id);
+        void dbInsertTransaction(supabaseUserId, inTx, inTx.id);
       }
       showToast('Transferência realizada entre contas!');
     },
@@ -733,19 +721,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const addCard = useCallback(
     (card: Omit<CreditCard, 'id'>) => {
       const tempId = generateId('card');
-      setState((prev) => ({
-        ...prev,
-        cards: [...prev.cards, { ...card, id: tempId }],
-      }));
-      if (supabaseUserId) {
-        void dbInsertCard(supabaseUserId, card).then((dbId) => {
-          if (!dbId) return;
-          setState((prev) => ({
-            ...prev,
-            cards: prev.cards.map((c) => (c.id === tempId ? { ...c, id: dbId } : c)),
-          }));
-        });
-      }
+      setState((prev) => ({ ...prev, cards: [...prev.cards, { ...card, id: tempId }] }));
+      if (supabaseUserId) void dbInsertCard(supabaseUserId, card, tempId);
       showToast('Cartão adicionado com sucesso!');
     },
     [supabaseUserId, showToast]
@@ -767,6 +744,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const deleteCard = useCallback(
     (id: string) => {
+      if (state.cards.some((card) => card.id === id && card.externalAccountId)) {
+        showToast('Este cartão é gerenciado pela conexão bancária.', 'info');
+        return;
+      }
       setState((prev) => ({
         ...prev,
         cards: prev.cards.filter((c) => c.id !== id),
@@ -776,13 +757,13 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       }
       showToast('Cartão removido.', 'info');
     },
-    [supabaseUserId, showToast]
+    [state.cards, supabaseUserId, showToast]
   );
 
   const payCardInvoice = useCallback(
     (cardId: string, sourceAccount: string, amount: number) => {
       const card = state.cards.find((c) => c.id === cardId);
-      if (!card || amount <= 0) return;
+      if (!card || card.externalAccountId || amount <= 0) return;
       const newTx: Transaction = {
         id: generateId('tx'),
         description: `Pagamento fatura ${card.name}`,
@@ -790,7 +771,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         type: 'despesa',
         category: 'Moradia',
         account: sourceAccount,
-        date: '2026-12-28',
+        date: localDateString(),
         status: 'pago',
         icon: 'credit_card',
         notes: `Pagamento parcial/total do cartão final ${card.last4}`,
@@ -813,7 +794,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           status: newTx.status,
           icon: newTx.icon,
           notes: newTx.notes,
-        });
+        }, newTx.id);
       }
       showToast('Pagamento de fatura registrado!');
     },
@@ -829,13 +810,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         categories: [...prev.categories, { ...cat, id: tempId }],
       }));
       if (supabaseUserId) {
-        void dbInsertCategory(supabaseUserId, cat).then((dbId) => {
-          if (!dbId) return;
-          setState((prev) => ({
-            ...prev,
-            categories: prev.categories.map((c) => (c.id === tempId ? { ...c, id: dbId } : c)),
-          }));
-        });
+        void dbInsertCategory(supabaseUserId, cat, tempId);
       }
       showToast('Categoria criada!');
     },
@@ -863,10 +838,20 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       });
       if (supabaseUserId) {
         void dbUpdateCategory(supabaseUserId, cat);
+        const old = state.categories.find((c) => c.id === cat.id);
+        if (old && old.name !== cat.name) {
+          for (const tx of state.transactions.filter((t) => t.category === old.name)) {
+            void dbUpdateTransaction(supabaseUserId, { ...tx, category: cat.name, icon: cat.icon });
+          }
+          for (const budget of state.budgets.filter((b) => b.category === old.name)) {
+            void dbDeleteBudget(supabaseUserId, old.name);
+            void dbUpsertBudget(supabaseUserId, cat.name, budget.limit);
+          }
+        }
       }
       showToast('Categoria atualizada!');
     },
-    [supabaseUserId, showToast]
+    [state.categories, state.transactions, state.budgets, supabaseUserId, showToast]
   );
 
   const deleteCategory = useCallback(
@@ -914,11 +899,12 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         budgets: prev.budgets.filter((b) => b.id !== id),
       }));
       if (supabaseUserId) {
-        void dbDeleteRow('budgets', supabaseUserId, id);
+        const budget = state.budgets.find((b) => b.id === id);
+        if (budget) void dbDeleteBudget(supabaseUserId, budget.category);
       }
       showToast('Orçamento removido.', 'info');
     },
-    [supabaseUserId, showToast]
+    [state.budgets, supabaseUserId, showToast]
   );
 
   // Goals CRUD
@@ -930,13 +916,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         goals: [...prev.goals, { ...goal, id: tempId }],
       }));
       if (supabaseUserId) {
-        void dbInsertGoal(supabaseUserId, goal).then((dbId) => {
-          if (!dbId) return;
-          setState((prev) => ({
-            ...prev,
-            goals: prev.goals.map((g) => (g.id === tempId ? { ...g, id: dbId } : g)),
-          }));
-        });
+        void dbInsertGoal(supabaseUserId, goal, tempId);
       }
       showToast('Meta financeira criada!');
     },
@@ -975,46 +955,23 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     (goalId: string, amount: number, recordTransaction: boolean, accountName?: string) => {
       const goal = state.goals.find((g) => g.id === goalId);
       if (!goal || amount <= 0) return;
+      if (recordTransaction && !accountName && !state.accounts[0]) return;
       const updatedGoal = { ...goal, currentAmount: goal.currentAmount + amount };
-      const txAccount = accountName ?? state.accounts[0]?.name ?? 'Nubank Conta';
-      setState((prev) => {
-        const nextGoals = prev.goals.map((g) => (g.id === goalId ? updatedGoal : g));
-        const nextTransactions = recordTransaction
-          ? [
-              {
-                id: generateId('tx'),
-                description: `Aporte — ${goal.name}`,
-                amount,
-                type: 'despesa' as const,
-                category: 'Investimento',
-                account: txAccount,
-                date: '2026-12-28',
-                status: 'pago' as const,
-                icon: 'savings' as const,
-              },
-              ...prev.transactions,
-            ]
-          : prev.transactions;
-        return {
-          ...prev,
-          goals: nextGoals,
-          transactions: nextTransactions,
-        };
-      });
+      const txAccount = accountName ?? state.accounts[0]?.name ?? '';
+      const contribution: Transaction | null = recordTransaction ? {
+        id: generateId('tx'),
+        description: `Aporte — ${goal.name}`,
+        amount, type: 'despesa', category: 'Investimento', account: txAccount,
+        date: localDateString(), status: 'pago', icon: 'savings',
+      } : null;
+      setState((prev) => ({
+        ...prev,
+        goals: prev.goals.map((g) => g.id === goalId ? updatedGoal : g),
+        transactions: contribution ? [contribution, ...prev.transactions] : prev.transactions,
+      }));
       if (supabaseUserId) {
         void dbUpdateGoal(supabaseUserId, updatedGoal);
-        if (recordTransaction) {
-          void dbInsertTransaction(supabaseUserId, {
-            description: `Aporte — ${goal.name}`,
-            amount,
-            type: 'despesa',
-            category: 'Investimento',
-            account: txAccount,
-            date: '2026-12-28',
-            status: 'pago',
-            icon: 'savings',
-          });
-        }
+        if (contribution) void dbInsertTransaction(supabaseUserId, contribution, contribution.id);
       }
       showToast(`Aporte registrado em "${goal.name}"!`);
     },
@@ -1130,10 +1087,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
         setState({
-          ...SEED_STATE,
+          ...createEmptyState(state.profile.name, state.profile.email),
           ...parsed,
-          profile: { ...SEED_STATE.profile, ...(parsed.profile ?? {}) },
-          notificationPrefs: { ...SEED_STATE.notificationPrefs, ...(parsed.notificationPrefs ?? {}) },
+          profile: { ...state.profile, ...(parsed.profile ?? {}) },
+          notificationPrefs: { ...state.notificationPrefs, ...(parsed.notificationPrefs ?? {}) },
         });
         showToast('Backup importado com sucesso!');
         return true;
@@ -1142,26 +1099,27 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [showToast]
+    [showToast, state.profile, state.notificationPrefs]
   );
 
   const resetDemoData = useCallback(() => {
+    if (!session?.isDemo) return;
     setState(SEED_STATE);
     setSelectedPeriod('2026-12');
-    localStorage.removeItem(STORAGE_KEY);
+    persistState(SEED_STATE);
     showToast('Dados restaurados para o padrão.', 'info');
-  }, [showToast]);
+  }, [persistState, session, showToast]);
 
   // Dynamic periods list (includes any custom transaction months)
   const availablePeriods = useMemo(() => {
-    const set = new Set<string>(AVAILABLE_PERIODS);
+    const set = new Set<string>([selectedPeriod, currentPeriod()]);
     state.transactions.forEach((tx) => {
       if (tx.date && tx.date.length >= 7) {
         set.add(tx.date.slice(0, 7));
       }
     });
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [state.transactions]);
+  }, [state.transactions, selectedPeriod]);
 
   const initialNetWorth = useMemo(
     () => state.accounts.reduce((sum, acc) => sum + acc.initialBalance, 0),
@@ -1264,7 +1222,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const getMonthlySeries = useCallback(() => {
-    const periods = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+    const [year, month] = selectedPeriod.split('-').map(Number);
+    const periods = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(year, month - 6 + index, 1);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    });
     return periods.map((period) => {
       let income = 0;
       let expenses = 0;
@@ -1283,7 +1245,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         savings: income - expenses,
       };
     });
-  }, [state.transactions]);
+  }, [state.transactions, selectedPeriod]);
 
   const getExpenseBreakdown = useCallback(
     (period: string) => {
@@ -1343,6 +1305,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     showToast,
     isAuthenticated: session !== null,
     isSupabaseConnected: isSupabaseConfigured,
+    isDemo: Boolean(session?.isDemo),
+    reloadBankData,
     loginWithCredentials,
     registerAccount,
     loginAsDemo,

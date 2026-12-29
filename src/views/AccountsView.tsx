@@ -1,5 +1,6 @@
 import { ArrowLeftRight, Landmark, Pencil, Plus, Trash2, X } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { localDateString } from '../utils/format';
 import { useFinance } from '../context/FinanceContext';
 import type { Account } from '../types/finance';
 import { formatCurrency } from '../utils/format';
@@ -37,7 +38,7 @@ export function AccountsView() {
   const [fromAcc, setFromAcc] = useState(state.accounts[0]?.name ?? '');
   const [toAcc, setToAcc] = useState(state.accounts[1]?.name ?? '');
   const [transferAmount, setTransferAmount] = useState('');
-  const [transferDate, setTransferDate] = useState('2026-12-28');
+  const [transferDate, setTransferDate] = useState(localDateString());
   const [transferNotes, setTransferNotes] = useState('');
 
   const currency = state.profile.currency;
@@ -135,6 +136,7 @@ export function AccountsView() {
             <button
               type="button"
               onClick={() => {
+                setTransferDate(localDateString());
                 setFromAcc(state.accounts[0].name);
                 setToAcc(state.accounts[1].name);
                 setIsTransferOpen(true);

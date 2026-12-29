@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
+import { DailyExpensesCard } from '../components/DailyExpensesCard';
 import {
   formatCompactCurrency,
   formatCurrency,
@@ -124,6 +125,8 @@ export function DashboardView() {
           </div>
         </div>
       </section>
+
+      <DailyExpensesCard />
 
       {/* 4 KPI Cards Row */}
       <section

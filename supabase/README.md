@@ -8,7 +8,8 @@ O app já está pronto para conectar diretamente ao seu projeto **Supabase** (Au
 Execute os arquivos abaixo **nesta ordem**:
 1. `supabase/migrations/202612280001_initial_schema.sql`
 2. `supabase/migrations/202612280002_rls_and_triggers.sql`
-3. *(Opcional)* `supabase/seed.sql` e depois rode `SELECT public.seed_fintrack_demo('SEU_USER_UUID');`
+3. `supabase/migrations/202612290001_transaction_payment_method.sql`
+4. *(Opcional)* `supabase/seed.sql` e depois rode `SELECT public.seed_fintrack_demo('SEU_USER_UUID');`
 
 ### Opção B — Via Supabase CLI
 ```bash
@@ -42,3 +43,9 @@ UPDATE auth.users
 SET email_confirmed_at = NOW()
 WHERE email_confirmed_at IS NULL;
 ```
+
+## Sincronização de alterações
+
+Aplique também a migration 003 em projetos existentes. O aplicativo mantém alterações pendentes no navegador e tenta enviá-las novamente ao recuperar a conexão. Mantenha os dados do navegador até a sincronização terminar.
+
+Para conectar cartões reais pela Pluggy, siga [a configuração da integração](PLUGGY.md).

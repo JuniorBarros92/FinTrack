@@ -1,3 +1,5 @@
+import { PAYMENT_METHOD_LABELS, type PaymentMethod } from '../types/finance';
+
 const MONTH_NAMES = [
   'Janeiro',
   'Fevereiro',
@@ -116,8 +118,13 @@ export function getPreviousPeriod(period: string): string {
   return `${year}-${String(month).padStart(2, '0')}`;
 }
 
-export function generateId(prefix = 'id'): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+export function generateId(_prefix = 'id'): string {
+  // Stable client IDs allow edits to be queued before the first save finishes.
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const n = Math.floor(Math.random() * 16);
+    return (c === 'x' ? n : (n & 3) | 8).toString(16);
+  });
 }
 
 export function exportTransactionsToCSV(
@@ -128,12 +135,13 @@ export function exportTransactionsToCSV(
     account: string;
     type: string;
     status: string;
+    paymentMethod?: PaymentMethod;
     amount: number;
     notes?: string;
   }>,
   filename = 'fintrack-transacoes.csv'
 ): void {
-  const headers = ['Data', 'Descrição', 'Categoria', 'Conta', 'Tipo', 'Status', 'Valor', 'Observações'];
+  const headers = ['Data', 'Descrição', 'Categoria', 'Conta', 'Tipo', 'Pagamento', 'Status', 'Valor', 'Observações'];
   const escapeCell = (val: string | number | undefined) => {
     const str = String(val ?? '').replace(/"/g, '""');
     return `"${str}"`;
@@ -145,6 +153,7 @@ export function exportTransactionsToCSV(
       t.category,
       t.account,
       t.type === 'receita' ? 'Receita' : 'Despesa',
+      t.paymentMethod ? PAYMENT_METHOD_LABELS[t.paymentMethod] : '',
       t.status === 'pago' ? 'Pago' : 'Pendente',
       t.amount.toFixed(2).replace('.', ','),
       t.notes ?? '',
@@ -162,4 +171,8 @@ export function exportTransactionsToCSV(
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export function localDateString(date = new Date()): string {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }

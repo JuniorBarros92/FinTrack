@@ -1,7 +1,8 @@
-import { Trash2, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { CalendarDays, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
-import type { TransactionStatus, TransactionType } from '../types/finance';
+import { getCategoryOptions } from '../data/categoryDefaults';
+import { PAYMENT_METHOD_LABELS, type PaymentMethod, type TransactionStatus, type TransactionType } from '../types/finance';
 
 export function TransactionModal() {
   const {
@@ -13,19 +14,38 @@ export function TransactionModal() {
     addTransaction,
     updateTransaction,
     deleteTransaction,
+    addCategory,
+    addAccount,
   } = useFinance();
 
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [type, setType] = useState<TransactionType>('despesa');
-  const [category, setCategory] = useState('Alimentação');
-  const [account, setAccount] = useState('Nubank Conta');
-  const [date, setDate] = useState('2026-12-28');
+  const [category, setCategory] = useState('');
+  const [account, setAccount] = useState('');
+  const [date, setDate] = useState('');
   const [status, setStatus] = useState<TransactionStatus>('pago');
   const [notes, setNotes] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | ''>('');
+  const [newAccountName, setNewAccountName] = useState('');
+  const [creatingAccount, setCreatingAccount] = useState(false);
+  const dateInputRef = useRef<HTMLInputElement>(null);
+
+  const openCalendar = () => {
+    const input = dateInputRef.current;
+    if (!input) return;
+    try {
+      if (input.showPicker) input.showPicker();
+      else input.focus();
+    } catch {
+      input.focus();
+    }
+  };
 
   useEffect(() => {
     if (!isTxModalOpen) return;
+    setCreatingAccount(false);
+    setNewAccountName('');
     if (editingTx) {
       setDescription(editingTx.description);
       setAmount(editingTx.amount.toFixed(2));
@@ -35,19 +55,22 @@ export function TransactionModal() {
       setDate(editingTx.date);
       setStatus(editingTx.status);
       setNotes(editingTx.notes ?? '');
+      setPaymentMethod(editingTx.paymentMethod ?? '');
     } else {
       const nextType = txDefaults?.type ?? 'despesa';
       setDescription(txDefaults?.description ?? '');
       setAmount(txDefaults?.amount ? String(txDefaults.amount) : '');
       setType(nextType);
-      const matchingCats = state.categories.filter((c) => c.type === nextType);
-      setCategory(txDefaults?.category ?? matchingCats[0]?.name ?? 'Alimentação');
-      setAccount(txDefaults?.account ?? state.accounts[0]?.name ?? 'Nubank Conta');
-      setDate(txDefaults?.date ?? '2026-12-28');
+      setCategory(txDefaults?.category ?? '');
+      setAccount(txDefaults?.account ?? state.accounts[0]?.name ?? '');
+      const today = new Date();
+      const localDate = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
+      setDate(txDefaults?.date ?? localDate);
       setStatus(txDefaults?.status ?? 'pago');
       setNotes(txDefaults?.notes ?? '');
+      setPaymentMethod(txDefaults?.paymentMethod ?? '');
     }
-  }, [isTxModalOpen, editingTx, txDefaults, state.categories, state.accounts]);
+  }, [isTxModalOpen, editingTx, txDefaults]);
 
   useEffect(() => {
     if (!isTxModalOpen) return;
@@ -60,34 +83,37 @@ export function TransactionModal() {
 
   if (!isTxModalOpen) return null;
 
-  const availableCategories = state.categories.filter((c) => c.type === type);
+  const availableCategories = getCategoryOptions(type, state.categories);
   const categoryOptions = availableCategories.some((c) => c.name === category)
     ? availableCategories
-    : [...availableCategories, ...(category ? [{ id: 'current', name: category, type, color: '#10B981', icon: 'receipt' as const }] : [])];
+    : [...availableCategories, ...(category ? [{ name: category, type, color: '#10B981', icon: 'receipt' as const }] : [])];
 
   const handleTypeChange = (nextType: TransactionType) => {
     setType(nextType);
-    const matching = state.categories.filter((c) => c.type === nextType);
-    if (!matching.some((c) => c.name === category) && matching[0]) {
-      setCategory(matching[0].name);
-    }
+    setCategory('');
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const numericAmount = parseFloat(amount.replace(',', '.'));
-    if (!description.trim() || Number.isNaN(numericAmount) || numericAmount <= 0) return;
+    if (!description.trim() || !category || !paymentMethod || Number.isNaN(numericAmount) || numericAmount <= 0) return;
+    const selectedCategory = categoryOptions.find((option) => option.name === category);
+    if (selectedCategory && !state.categories.some((option) => option.type === type && option.name === category)) {
+      addCategory(selectedCategory);
+    }
 
     if (editingTx) {
       updateTransaction({
         ...editingTx,
+        icon: selectedCategory?.icon ?? editingTx.icon,
         description: description.trim(),
         amount: numericAmount,
         type,
         category,
-        account,
+        account: account || state.accounts[0]?.name || '',
         date,
         status,
+        paymentMethod,
         notes: notes.trim() || undefined,
       });
     } else {
@@ -96,9 +122,11 @@ export function TransactionModal() {
         amount: numericAmount,
         type,
         category,
-        account,
+        icon: selectedCategory?.icon,
+        account: account || state.accounts[0]?.name || '',
         date,
         status,
+        paymentMethod,
         notes: notes.trim() || undefined,
       });
     }
@@ -181,44 +209,82 @@ export function TransactionModal() {
             <label className="flex flex-col gap-1.5">
               <span className="font-label text-[12px] font-medium text-on-surface-muted">Categoria</span>
               <select
+                required
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full rounded-xl bg-surface border border-outline-strong px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
               >
+                <option value="">Selecione uma categoria</option>
                 {categoryOptions.map((cat) => (
-                  <option key={cat.id} value={cat.name}>
+                  <option key={cat.name} value={cat.name}>
                     {cat.name}
                   </option>
                 ))}
               </select>
             </label>
-            <label className="flex flex-col gap-1.5">
-              <span className="font-label text-[12px] font-medium text-on-surface-muted">Conta</span>
-              <select
-                value={account}
-                onChange={(e) => setAccount(e.target.value)}
-                className="w-full rounded-xl bg-surface border border-outline-strong px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
-              >
-                {state.accounts.map((acc) => (
-                  <option key={acc.id} value={acc.name}>
-                    {acc.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+
           </div>
+          {creatingAccount && (
+            <div className="flex items-end gap-2">
+              <label className="flex flex-1 flex-col gap-1.5">
+                <span className="text-[12px] text-on-surface-muted">Nome da conta</span>
+                <input value={newAccountName} onChange={(e) => setNewAccountName(e.target.value)}
+                  placeholder="Ex.: Carteira" className="rounded-xl bg-surface border border-outline-strong px-3.5 py-2.5 text-on-surface" />
+              </label>
+              <button type="button" disabled={!newAccountName.trim()} onClick={() => {
+                const name = newAccountName.trim();
+                if (!name) return;
+                addAccount({ name, institution: 'Instituição', type: 'carteira', initialBalance: 0,
+                  color: '#10B981', accountNumber: '0001' });
+                setAccount(name);
+                setCreatingAccount(false);
+                setNewAccountName('');
+              }} className="rounded-xl bg-primary px-4 py-2.5 text-on-primary disabled:opacity-50">
+                Cadastrar
+              </button>
+            </div>
+          )}
+
+          <label className="flex flex-col gap-1.5">
+            <span className="font-label text-[12px] font-medium text-on-surface-muted">Forma de pagamento</span>
+            <select
+              name="paymentMethod"
+              required
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod | '')}
+              className="w-full rounded-xl bg-surface border border-outline-strong px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
+            >
+              <option value="">Selecione a forma de pagamento</option>
+              {Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          </label>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="flex flex-col gap-1.5">
-              <span className="font-label text-[12px] font-medium text-on-surface-muted">Data</span>
-              <input
-                type="date"
-                required
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full rounded-xl bg-surface border border-outline-strong px-3.5 py-2.5 text-[14px] text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none tabular-nums"
-              />
-            </label>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="tx-date" className="font-label text-[12px] font-medium text-on-surface-muted">Data</label>
+              <span className="relative block">
+                <input
+                  id="tx-date"
+                  ref={dateInputRef}
+                  type="date"
+                  required
+                  value={date}
+                  onClick={openCalendar}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full min-w-0 rounded-xl bg-surface border border-outline-strong pl-3.5 pr-11 py-2.5 text-[14px] text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none tabular-nums [&::-webkit-calendar-picker-indicator]:hidden"
+                />
+                <button
+                  type="button"
+                  onClick={openCalendar}
+                  aria-label="Abrir calendário"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 p-2 rounded-lg text-on-surface-muted hover:text-primary focus-visible:outline-primary cursor-pointer"
+                >
+                  <CalendarDays className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </span>
+            </div>
             <label className="flex flex-col gap-1.5">
               <span className="font-label text-[12px] font-medium text-on-surface-muted">Status</span>
               <select

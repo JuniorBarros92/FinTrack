@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, Menu, Plus } from 'lucide-react';
+import { Bell, CheckCheck, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
 import { ROUTE_TITLES } from './Sidebar';
@@ -8,7 +8,6 @@ export function Header({ onOpenSidebar }: { onOpenSidebar: () => void }) {
     state,
     activeRoute,
     setActiveRoute,
-    openNewTxModal,
     markNotificationRead,
     markAllNotificationsRead,
   } = useFinance();
@@ -64,17 +63,6 @@ export function Header({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       </div>
 
       <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-        {/* Primary CTA: Nova transação */}
-        <button
-          type="button"
-          onClick={() => openNewTxModal()}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface transition-colors duration-150 font-label font-medium text-[14px] leading-5 whitespace-nowrap cursor-pointer"
-        >
-          <Plus className="w-[18px] h-[18px] stroke-[2.2]" aria-hidden="true" />
-          <span className="hidden sm:inline">Nova transação</span>
-          <span className="sm:hidden">Nova</span>
-        </button>
-
         {/* Notifications Popover */}
         <div className="relative" ref={popoverRef}>
           <button

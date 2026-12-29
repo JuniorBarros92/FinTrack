@@ -49,6 +49,7 @@ export function SettingsView() {
     setTheme,
     importStateJSON,
     resetDemoData,
+    isDemo,
     showToast,
   } = useFinance();
 
@@ -505,7 +506,7 @@ export function SettingsView() {
             className="hidden"
           />
 
-          {!confirmReset ? (
+          {isDemo && (!confirmReset ? (
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
@@ -534,7 +535,7 @@ export function SettingsView() {
                 Cancelar
               </button>
             </div>
-          )}
+          ))}
         </div>
       </section>
     </div>

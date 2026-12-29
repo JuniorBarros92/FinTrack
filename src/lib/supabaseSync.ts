@@ -11,11 +11,83 @@ import type {
   UserProfile,
 } from '../types/finance';
 import { supabase } from './supabase';
+import { generateId } from '../utils/format';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: string): boolean {
   return UUID_REGEX.test(value);
+}
+
+type Mutation = {
+  table: string;
+  action: 'update' | 'upsert' | 'delete';
+  values?: Record<string, unknown>;
+  filters?: Record<string, string>;
+  onConflict?: string;
+};
+
+const OUTBOX_PREFIX = 'fintrack_outbox_v1:';
+const running = new Map<string, Promise<boolean>>();
+
+function readOutbox(userId: string): Mutation[] {
+  const raw = localStorage.getItem(OUTBOX_PREFIX + userId);
+  return raw ? JSON.parse(raw) as Mutation[] : [];
+}
+
+export function flushFinanceOutbox(userId: string): Promise<boolean> {
+  const existing = running.get(userId);
+  if (existing) return existing;
+  const task = (async () => {
+    if (!supabase) return false;
+    try {
+      while (true) {
+        const queue = readOutbox(userId);
+        if (!queue.length) return true;
+        const item = queue[0];
+        let query;
+        if (item.action === 'upsert') {
+          query = supabase.from(item.table).upsert(item.values!, item.onConflict ? { onConflict: item.onConflict } : undefined);
+        } else if (item.action === 'update') {
+          query = supabase.from(item.table).update(item.values!);
+        } else {
+          query = supabase.from(item.table).delete();
+        }
+        for (const [key, value] of Object.entries(item.filters ?? {})) query = query.eq(key, value);
+        const { error } = await query;
+        if (error) throw error;
+        // Preserve mutations added while the request was in flight.
+        const latest = readOutbox(userId);
+        localStorage.setItem(OUTBOX_PREFIX + userId, JSON.stringify(latest.slice(1)));
+      }
+    } catch {
+      window.dispatchEvent(new Event('fintrack-sync-error'));
+      return false;
+    }
+  })();
+  running.set(userId, task);
+  void task.finally(() => running.delete(userId));
+  return task;
+}
+
+async function queueMutation(userId: string, mutation: Mutation): Promise<void> {
+  try {
+    const queue = readOutbox(userId);
+    localStorage.setItem(OUTBOX_PREFIX + userId, JSON.stringify([...queue, mutation]));
+    await flushFinanceOutbox(userId);
+    // A previous flush may have completed just as this mutation was added.
+    if (readOutbox(userId).length && !running.has(userId)) await flushFinanceOutbox(userId);
+  } catch {
+    window.dispatchEvent(new Event('fintrack-sync-error'));
+  }
+}
+
+function queueUpdate(table: string, userId: string, id: string, values: Record<string, unknown>) {
+  if (!isUuid(id)) {
+    window.dispatchEvent(new Event('fintrack-sync-error'));
+    return Promise.resolve();
+  }
+  return queueMutation(userId, { table, action: 'update', values, filters: { id, user_id: userId } });
 }
 
 export async function fetchUserFinanceState(
@@ -38,11 +110,15 @@ export async function fetchUserFinanceState(
     supabase.from('accounts').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
     supabase.from('credit_cards').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
     supabase.from('categories').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
-    supabase.from('transactions').select('*').eq('user_id', userId).order('tx_date', { ascending: false }),
+    fetchAllTransactions(userId),
     supabase.from('budgets').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
     supabase.from('goals').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
     supabase.from('notifications').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
   ]);
+
+  for (const response of [profileRes, accountsRes, cardsRes, categoriesRes, txsRes, budgetsRes, goalsRes, notifsRes]) {
+    if (response.error) throw new Error(response.error.message);
+  }
 
   const result: Partial<FinanceState> = {};
 
@@ -91,6 +167,15 @@ export async function fetchUserFinanceState(
       dueDay: Number(row.due_day),
       colorFrom: row.color_from,
       colorTo: row.color_to,
+      externalAccountId: row.external_account_id ?? undefined,
+      externalItemId: row.external_item_id ?? undefined,
+      reportedLimit: row.reported_limit == null ? null : Number(row.reported_limit),
+      reportedAvailable: row.reported_available == null ? null : Number(row.reported_available),
+      reportedBalance: row.reported_balance == null ? null : Number(row.reported_balance),
+      reportedInvoice: row.reported_invoice == null ? null : Number(row.reported_invoice),
+      reportedBillDueDate: row.reported_bill_due_date ?? null,
+      reportedDueDate: row.reported_due_date ?? null,
+      syncedAt: row.synced_at ?? null,
     }));
   }
 
@@ -113,10 +198,12 @@ export async function fetchUserFinanceState(
       category: row.category,
       account: row.account_name,
       cardId: row.card_id ?? undefined,
+      paymentMethod: row.payment_method ?? undefined,
       date: row.tx_date,
       status: row.status,
       notes: row.notes ?? undefined,
       icon: row.icon,
+      externalId: row.external_id ?? undefined,
     }));
   }
 
@@ -153,248 +240,127 @@ export async function fetchUserFinanceState(
   return result;
 }
 
-export async function dbUpsertProfile(
-  userId: string,
-  profile: UserProfile,
-  theme: 'dark' | 'light',
-  prefs: NotificationPrefs
-) {
-  if (!supabase) return;
-  await supabase.from('profiles').upsert({
-    id: userId,
-    full_name: profile.name,
-    first_name: profile.firstName,
-    email: profile.email,
-    plan: profile.plan,
-    avatar_url: profile.avatarUrl,
-    currency: profile.currency,
-    hide_balances: profile.hideBalances,
-    theme,
-    notif_card_closing: prefs.cardClosing,
-    notif_budget_alerts: prefs.budgetAlerts,
-    notif_goal_milestones: prefs.goalMilestones,
-    notif_monthly_report: prefs.monthlyReport,
-  });
+async function fetchAllTransactions(userId: string) {
+  if (!supabase) return { data: [], error: null };
+  const rows: any[] = [];
+  for (let start = 0; ; start += 1000) {
+    const response = await supabase.from('transactions').select('*').eq('user_id', userId)
+      .order('tx_date', { ascending: false }).order('id', { ascending: true })
+      .range(start, start + 999);
+    if (response.error) return { data: null, error: response.error };
+    rows.push(...(response.data ?? []));
+    if ((response.data?.length ?? 0) < 1000) return { data: rows, error: null };
+  }
 }
 
-export async function dbInsertTransaction(userId: string, tx: Omit<Transaction, 'id'>): Promise<string | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase
-    .from('transactions')
-    .insert({
-      user_id: userId,
-      description: tx.description,
-      amount: tx.amount,
-      type: tx.type,
-      category: tx.category,
-      account_name: tx.account,
-      card_id: tx.cardId && isUuid(tx.cardId) ? tx.cardId : null,
-      tx_date: tx.date,
-      status: tx.status,
-      notes: tx.notes ?? null,
-      icon: tx.icon ?? 'receipt',
-    })
-    .select('id')
-    .single();
-  if (error) {
-    console.error('Supabase insert transaction error:', error.message);
-    return null;
-  }
-  return data?.id ?? null;
+export async function dbUpsertProfile(userId: string, profile: UserProfile, theme: 'dark' | 'light', prefs: NotificationPrefs) {
+  return queueMutation(userId, { table: 'profiles', action: 'upsert', values: {
+    id: userId, full_name: profile.name, first_name: profile.firstName, email: profile.email,
+    plan: profile.plan, avatar_url: profile.avatarUrl, currency: profile.currency,
+    hide_balances: profile.hideBalances, theme, notif_card_closing: prefs.cardClosing,
+    notif_budget_alerts: prefs.budgetAlerts, notif_goal_milestones: prefs.goalMilestones,
+    notif_monthly_report: prefs.monthlyReport,
+  } });
+}
+
+export async function dbInsertTransaction(userId: string, tx: Omit<Transaction, 'id'>, id: string = generateId()): Promise<string> {
+  await queueMutation(userId, { table: 'transactions', action: 'upsert', values: {
+    id, user_id: userId, description: tx.description, amount: tx.amount, type: tx.type, category: tx.category,
+    account_name: tx.account, card_id: tx.cardId && isUuid(tx.cardId) ? tx.cardId : null,
+    tx_date: tx.date, status: tx.status, payment_method: tx.paymentMethod ?? null,
+    notes: tx.notes ?? null, icon: tx.icon ?? 'receipt'
+  } });
+  return id;
 }
 
 export async function dbUpdateTransaction(userId: string, tx: Transaction) {
-  if (!supabase || !isUuid(tx.id)) return;
-  await supabase
-    .from('transactions')
-    .update({
-      description: tx.description,
-      amount: tx.amount,
-      type: tx.type,
-      category: tx.category,
-      account_name: tx.account,
-      tx_date: tx.date,
-      status: tx.status,
-      notes: tx.notes ?? null,
-      icon: tx.icon ?? 'receipt',
-    })
-    .eq('id', tx.id)
-    .eq('user_id', userId);
+  return queueUpdate('transactions', userId, tx.id, {
+    description: tx.description, amount: tx.amount, type: tx.type, category: tx.category,
+    account_name: tx.account, card_id: tx.cardId && isUuid(tx.cardId) ? tx.cardId : null,
+    tx_date: tx.date, status: tx.status, payment_method: tx.paymentMethod ?? null,
+    notes: tx.notes ?? null, icon: tx.icon ?? 'receipt',
+  });
 }
 
 export async function dbDeleteRow(table: string, userId: string, id: string) {
-  if (!supabase || !isUuid(id)) return;
-  await supabase.from(table).delete().eq('id', id).eq('user_id', userId);
+  if (!isUuid(id)) return;
+  return queueMutation(userId, { table, action: 'delete', filters: { id, user_id: userId } });
 }
 
-export async function dbInsertAccount(userId: string, acc: Omit<Account, 'id'>): Promise<string | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase
-    .from('accounts')
-    .insert({
-      user_id: userId,
-      name: acc.name,
-      institution: acc.institution,
-      type: acc.type,
-      initial_balance: acc.initialBalance,
-      color: acc.color,
-      account_number: acc.accountNumber,
-    })
-    .select('id')
-    .single();
-  if (error) return null;
-  return data?.id ?? null;
+export async function dbInsertAccount(userId: string, acc: Omit<Account, 'id'>, id: string = generateId()): Promise<string> {
+  await queueMutation(userId, { table: 'accounts', action: 'upsert', values: {
+    id, user_id: userId, name: acc.name, institution: acc.institution, type: acc.type,
+    initial_balance: acc.initialBalance, color: acc.color, account_number: acc.accountNumber
+  } });
+  return id;
 }
 
 export async function dbUpdateAccount(userId: string, acc: Account) {
-  if (!supabase || !isUuid(acc.id)) return;
-  await supabase
-    .from('accounts')
-    .update({
-      name: acc.name,
-      institution: acc.institution,
-      type: acc.type,
-      initial_balance: acc.initialBalance,
-      color: acc.color,
-      account_number: acc.accountNumber,
-    })
-    .eq('id', acc.id)
-    .eq('user_id', userId);
+  return queueUpdate('accounts', userId, acc.id, {
+    name: acc.name, institution: acc.institution, type: acc.type,
+    initial_balance: acc.initialBalance, color: acc.color, account_number: acc.accountNumber,
+  });
 }
 
-export async function dbInsertCard(userId: string, card: Omit<CreditCard, 'id'>): Promise<string | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase
-    .from('credit_cards')
-    .insert({
-      user_id: userId,
-      name: card.name,
-      issuer: card.issuer,
-      brand: card.brand,
-      last4: card.last4,
-      credit_limit: card.limit,
-      used_amount: card.usedAmount,
-      closing_day: card.closingDay,
-      due_day: card.dueDay,
-      color_from: card.colorFrom,
-      color_to: card.colorTo,
-    })
-    .select('id')
-    .single();
-  if (error) return null;
-  return data?.id ?? null;
+export async function dbInsertCard(userId: string, card: Omit<CreditCard, 'id'>, id: string = generateId()): Promise<string> {
+  await queueMutation(userId, { table: 'credit_cards', action: 'upsert', values: {
+    id, user_id: userId, name: card.name, issuer: card.issuer, brand: card.brand, last4: card.last4,
+    credit_limit: card.limit, used_amount: card.usedAmount, closing_day: card.closingDay,
+    due_day: card.dueDay, color_from: card.colorFrom, color_to: card.colorTo
+  } });
+  return id;
 }
 
 export async function dbUpdateCard(userId: string, card: CreditCard) {
-  if (!supabase || !isUuid(card.id)) return;
-  await supabase
-    .from('credit_cards')
-    .update({
-      name: card.name,
-      issuer: card.issuer,
-      brand: card.brand,
-      last4: card.last4,
-      credit_limit: card.limit,
-      used_amount: card.usedAmount,
-      closing_day: card.closingDay,
-      due_day: card.dueDay,
-      color_from: card.colorFrom,
-      color_to: card.colorTo,
-    })
-    .eq('id', card.id)
-    .eq('user_id', userId);
+  return queueUpdate('credit_cards', userId, card.id, {
+    name: card.name, issuer: card.issuer, brand: card.brand, last4: card.last4,
+    credit_limit: card.limit, used_amount: card.usedAmount, closing_day: card.closingDay,
+    due_day: card.dueDay, color_from: card.colorFrom, color_to: card.colorTo,
+  });
 }
 
-export async function dbInsertCategory(userId: string, cat: Omit<Category, 'id'>): Promise<string | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase
-    .from('categories')
-    .insert({
-      user_id: userId,
-      name: cat.name,
-      type: cat.type,
-      color: cat.color,
-      icon: cat.icon,
-    })
-    .select('id')
-    .single();
-  if (error) return null;
-  return data?.id ?? null;
+export async function dbInsertCategory(userId: string, cat: Omit<Category, 'id'>, id: string = generateId()): Promise<string> {
+  await queueMutation(userId, { table: 'categories', action: 'upsert', values: {
+    id, user_id: userId, name: cat.name, type: cat.type, color: cat.color, icon: cat.icon
+  } });
+  return id;
 }
 
 export async function dbUpdateCategory(userId: string, cat: Category) {
-  if (!supabase || !isUuid(cat.id)) return;
-  await supabase
-    .from('categories')
-    .update({
-      name: cat.name,
-      type: cat.type,
-      color: cat.color,
-      icon: cat.icon,
-    })
-    .eq('id', cat.id)
-    .eq('user_id', userId);
+  return queueUpdate('categories', userId, cat.id, {
+    name: cat.name, type: cat.type, color: cat.color, icon: cat.icon,
+  });
 }
 
 export async function dbUpsertBudget(userId: string, category: string, limit: number) {
-  if (!supabase) return;
-  await supabase
-    .from('budgets')
-    .upsert(
-      { user_id: userId, category, monthly_limit: limit },
-      { onConflict: 'user_id,category' }
-    );
+  return queueMutation(userId, { table: 'budgets', action: 'upsert',
+    values: { user_id: userId, category, monthly_limit: limit }, onConflict: 'user_id,category' });
 }
 
-export async function dbInsertGoal(userId: string, goal: Omit<Goal, 'id'>): Promise<string | null> {
-  if (!supabase) return null;
-  const { data, error } = await supabase
-    .from('goals')
-    .insert({
-      user_id: userId,
-      name: goal.name,
-      target_amount: goal.targetAmount,
-      current_amount: goal.currentAmount,
-      deadline: goal.deadline,
-      color_token: goal.colorToken,
-      description: goal.description ?? null,
-    })
-    .select('id')
-    .single();
-  if (error) return null;
-  return data?.id ?? null;
+export async function dbInsertGoal(userId: string, goal: Omit<Goal, 'id'>, id: string = generateId()): Promise<string> {
+  await queueMutation(userId, { table: 'goals', action: 'upsert', values: {
+    id, user_id: userId, name: goal.name, target_amount: goal.targetAmount, current_amount: goal.currentAmount,
+    deadline: goal.deadline, color_token: goal.colorToken, description: goal.description ?? null
+  } });
+  return id;
 }
 
 export async function dbUpdateGoal(userId: string, goal: Goal) {
-  if (!supabase || !isUuid(goal.id)) return;
-  await supabase
-    .from('goals')
-    .update({
-      name: goal.name,
-      target_amount: goal.targetAmount,
-      current_amount: goal.currentAmount,
-      deadline: goal.deadline,
-      color_token: goal.colorToken,
-      description: goal.description ?? null,
-    })
-    .eq('id', goal.id)
-    .eq('user_id', userId);
+  return queueUpdate('goals', userId, goal.id, {
+    name: goal.name, target_amount: goal.targetAmount, current_amount: goal.currentAmount,
+    deadline: goal.deadline, color_token: goal.colorToken, description: goal.description ?? null,
+  });
 }
 
 export async function dbMarkNotificationRead(userId: string, id: string) {
-  if (!supabase || !isUuid(id)) return;
-  await supabase
-    .from('notifications')
-    .update({ is_read: true })
-    .eq('id', id)
-    .eq('user_id', userId);
+  return queueUpdate('notifications', userId, id, { is_read: true });
 }
 
 export async function dbMarkAllNotificationsRead(userId: string) {
-  if (!supabase) return;
-  await supabase
-    .from('notifications')
-    .update({ is_read: true })
-    .eq('user_id', userId)
-    .eq('is_read', false);
+  return queueMutation(userId, { table: 'notifications', action: 'update', values: { is_read: true },
+    filters: { user_id: userId } });
+}
+
+export async function dbDeleteBudget(userId: string, category: string) {
+  return queueMutation(userId, { table: 'budgets', action: 'delete', filters: { user_id: userId, category } });
 }

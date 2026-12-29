@@ -15,6 +15,7 @@ import { CardsView } from './views/CardsView';
 import { CategoriesView } from './views/CategoriesView';
 import { DashboardView } from './views/DashboardView';
 import { GoalsView } from './views/GoalsView';
+import { GainsView } from './views/GainsView';
 import { LoginView } from './views/LoginView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
@@ -37,6 +38,8 @@ function FinTrackShell() {
     switch (activeRoute) {
       case 'transacoes':
         return <TransactionsView />;
+      case 'ganhos':
+        return <GainsView />;
       case 'contas':
         return <AccountsView />;
       case 'cartoes':

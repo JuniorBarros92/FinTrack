@@ -44,8 +44,8 @@ export function BudgetsView() {
 
   const openNew = () => {
     const unused = expenseCategories.find((c) => !state.budgets.some((b) => b.category === c.name));
-    setCategory(unused?.name ?? expenseCategories[0]?.name ?? 'Alimentação');
-    setLimit('1000');
+    setCategory(unused?.name ?? expenseCategories[0]?.name ?? '');
+    setLimit('');
     setIsModalOpen(true);
   };
 
