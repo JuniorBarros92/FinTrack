@@ -9,12 +9,15 @@ const user = '11111111-1111-4111-8111-111111111111';
 const item = '22222222-2222-4222-8222-222222222222';
 const card = '33333333-3333-4333-8333-333333333333';
 
-function setup(owner = user, extraEnv = {}) {
+function setup(owner = user, extraEnv = {}, dbError = null, pluggyFailure = null) {
   let handler;
   const writes = [];
   const fetch = async (url, options = {}) => {
     const path = String(url);
     const reply = (data) => new Response(JSON.stringify(data), { status: 200 });
+    if (pluggyFailure && path.includes(pluggyFailure.path)) {
+      return new Response('{}', { status: pluggyFailure.status });
+    }
     if (path.includes('/auth/v1/user')) return reply({ id: user });
     if (path === 'https://api.pluggy.ai/auth') return reply({ apiKey: 'test' });
     if (path.includes('/items/' + item)) return reply({ id: item, clientUserId: owner, status: 'UPDATED', connector: { name: 'Banco' } });
@@ -25,6 +28,7 @@ function setup(owner = user, extraEnv = {}) {
     if (path.includes('/v2/transactions?')) return reply({ results: [{ id: 'purchase', description: 'Posto Shell',
       amount: 100, date: '2026-12-29T12:00:00Z', status: 'POSTED' }], next: null });
     if (path.includes('/rest/v1/')) {
+      if (dbError) return new Response(JSON.stringify({ code: dbError, message: 'internal detail' }), { status: 400 });
       writes.push({ path, body: options.body && JSON.parse(options.body) });
       return reply(path.includes('/credit_cards?') ? [{ id: card }] : []);
     }
@@ -40,6 +44,32 @@ function setup(owner = user, extraEnv = {}) {
   }));
   return { call, writes };
 }
+
+test('keeps imported cards and reports incomplete purchases when Pluggy rejects transactions', async () => {
+  const { call, writes } = setup(user, {}, null, { path: '/v2/transactions?', status: 403 });
+  const response = await call({ action: 'sync', itemId: item });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.cards, 1);
+  assert.match(body.warning, /consulta das compras.*HTTP 403/);
+  assert.ok(writes.some((w) => w.path.includes('/credit_cards?')));
+  assert.ok(!writes.some((w) => w.path.includes('bank_connections?user_id=')));
+});
+
+test('identifies a rejected card lookup', async () => {
+  const { call } = setup(user, {}, null, { path: '/accounts?', status: 403 });
+  const response = await call({ action: 'sync', itemId: item });
+  assert.match((await response.json()).error, /consulta dos cartões.*HTTP 403/);
+});
+
+test('reports a missing Supabase column without exposing database details', async () => {
+  const { call } = setup(user, {}, 'PGRST204');
+  const response = await call({ action: 'sync', itemId: item });
+  const body = await response.json();
+  assert.equal(response.status, 502);
+  assert.match(body.error, /bank_connections.*PGRST204/);
+  assert.doesNotMatch(body.error, /internal detail/);
+});
 
 test('imports bank values and purchases using stable external IDs', async () => {
   const { call, writes } = setup();

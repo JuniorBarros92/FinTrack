@@ -90,6 +90,43 @@ function queueUpdate(table: string, userId: string, id: string, values: Record<s
   return queueMutation(userId, { table, action: 'update', values, filters: { id, user_id: userId } });
 }
 
+function mapCreditCard(row: any): CreditCard {
+  return {
+    id: row.id, name: row.name, issuer: row.issuer, brand: row.brand, last4: row.last4,
+    limit: Number(row.credit_limit), usedAmount: Number(row.used_amount),
+    closingDay: Number(row.closing_day), dueDay: Number(row.due_day),
+    colorFrom: row.color_from, colorTo: row.color_to,
+    externalAccountId: row.external_account_id ?? undefined,
+    externalItemId: row.external_item_id ?? undefined,
+    reportedLimit: row.reported_limit == null ? null : Number(row.reported_limit),
+    reportedAvailable: row.reported_available == null ? null : Number(row.reported_available),
+    reportedBalance: row.reported_balance == null ? null : Number(row.reported_balance),
+    reportedInvoice: row.reported_invoice == null ? null : Number(row.reported_invoice),
+    reportedBillDueDate: row.reported_bill_due_date ?? null,
+    reportedDueDate: row.reported_due_date ?? null, syncedAt: row.synced_at ?? null,
+  };
+}
+
+function mapTransaction(row: any): Transaction {
+  return {
+    id: row.id, description: row.description, amount: Number(row.amount), type: row.type,
+    category: row.category, account: row.account_name, cardId: row.card_id ?? undefined,
+    paymentMethod: row.payment_method ?? undefined, date: row.tx_date, status: row.status,
+    notes: row.notes ?? undefined, icon: row.icon, externalId: row.external_id ?? undefined,
+  };
+}
+
+export async function fetchBankFinanceState(userId: string): Promise<Pick<FinanceState, 'cards' | 'transactions'>> {
+  if (!supabase) throw new Error('Supabase não configurado.');
+  const [cards, transactions] = await Promise.all([
+    supabase.from('credit_cards').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
+    fetchAllTransactions(userId),
+  ]);
+  if (cards.error) throw new Error(cards.error.message);
+  if (transactions.error) throw new Error(transactions.error.message);
+  return { cards: (cards.data ?? []).map(mapCreditCard), transactions: (transactions.data ?? []).map(mapTransaction) };
+}
+
 export async function fetchUserFinanceState(
   userId: string,
   fallbackProfile: UserProfile
@@ -155,28 +192,7 @@ export async function fetchUserFinanceState(
   }
 
   if (cardsRes.data) {
-    result.cards = cardsRes.data.map((row): CreditCard => ({
-      id: row.id,
-      name: row.name,
-      issuer: row.issuer,
-      brand: row.brand,
-      last4: row.last4,
-      limit: Number(row.credit_limit),
-      usedAmount: Number(row.used_amount),
-      closingDay: Number(row.closing_day),
-      dueDay: Number(row.due_day),
-      colorFrom: row.color_from,
-      colorTo: row.color_to,
-      externalAccountId: row.external_account_id ?? undefined,
-      externalItemId: row.external_item_id ?? undefined,
-      reportedLimit: row.reported_limit == null ? null : Number(row.reported_limit),
-      reportedAvailable: row.reported_available == null ? null : Number(row.reported_available),
-      reportedBalance: row.reported_balance == null ? null : Number(row.reported_balance),
-      reportedInvoice: row.reported_invoice == null ? null : Number(row.reported_invoice),
-      reportedBillDueDate: row.reported_bill_due_date ?? null,
-      reportedDueDate: row.reported_due_date ?? null,
-      syncedAt: row.synced_at ?? null,
-    }));
+    result.cards = cardsRes.data.map(mapCreditCard);
   }
 
   if (categoriesRes.data) {
@@ -190,21 +206,7 @@ export async function fetchUserFinanceState(
   }
 
   if (txsRes.data) {
-    result.transactions = txsRes.data.map((row): Transaction => ({
-      id: row.id,
-      description: row.description,
-      amount: Number(row.amount),
-      type: row.type,
-      category: row.category,
-      account: row.account_name,
-      cardId: row.card_id ?? undefined,
-      paymentMethod: row.payment_method ?? undefined,
-      date: row.tx_date,
-      status: row.status,
-      notes: row.notes ?? undefined,
-      icon: row.icon,
-      externalId: row.external_id ?? undefined,
-    }));
+    result.transactions = txsRes.data.map(mapTransaction);
   }
 
   if (budgetsRes.data) {

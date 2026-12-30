@@ -33,6 +33,7 @@ import {
   dbUpsertBudget,
   dbUpsertProfile,
   fetchUserFinanceState,
+  fetchBankFinanceState,
 } from '../lib/supabaseSync';
 import {
   clearSession,
@@ -366,13 +367,13 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const reloadBankData = useCallback(async () => {
     if (!supabaseUserId) throw new Error('Entre com uma conta Supabase para sincronizar.');
     if (!await flushFinanceOutbox(supabaseUserId)) throw new Error('Resolva a sincronização pendente antes de continuar.');
-    const remote = await fetchUserFinanceState(supabaseUserId, state.profile);
+    const remote = await fetchBankFinanceState(supabaseUserId);
     setState((prev) => ({
       ...prev,
       cards: [...prev.cards.filter((card) => !card.externalAccountId), ...(remote.cards ?? []).filter((card) => card.externalAccountId)],
       transactions: [...prev.transactions.filter((tx) => !tx.externalId), ...(remote.transactions ?? []).filter((tx) => tx.externalId)],
     }));
-  }, [supabaseUserId, state.profile]);
+  }, [supabaseUserId]);
 
   const loginWithCredentials = useCallback(
     async (

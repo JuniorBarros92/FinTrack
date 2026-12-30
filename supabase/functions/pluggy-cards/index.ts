@@ -42,7 +42,21 @@ Deno.serve(async (req: Request) => {
         method, headers: { ...dbHeaders, Prefer: "resolution=merge-duplicates,return=representation" },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
-      if (!res.ok) throw new Error("Não foi possível salvar os dados no Supabase. Confira as migrations.");
+      if (!res.ok) {
+        const detail = await res.json().catch(() => ({}));
+        const table = path.split("?")[0];
+        const code = String(detail.code ?? "");
+        if (["42P01", "42703", "PGRST204", "PGRST205"].includes(code)) {
+          throw new Error(`A tabela ou coluna de ${table} está ausente no Supabase. Confira as migrações 002 e 003 do Passport. Código: ${code}.`);
+        }
+        if (code === "42501") {
+          throw new Error(`O Supabase negou acesso a ${table}. Confira as permissões e políticas RLS. Código: 42501.`);
+        }
+        if (code === "42P10") {
+          throw new Error(`Falta o índice de sincronização de ${table} no Supabase. Confira a migração 002 do Pluggy. Código: 42P10.`);
+        }
+        throw new Error(`Falha no Supabase ao acessar ${table}${code ? ` (código ${code})` : ` (HTTP ${res.status})`}. Confira a estrutura e as permissões.`);
+      }
       return res.status === 204 ? null : res.json();
     };
     if (body.action === "list") {
@@ -72,8 +86,17 @@ Deno.serve(async (req: Request) => {
         method, headers: { "X-API-KEY": apiKey, "Content-Type": "application/json" },
         body: data === undefined ? undefined : JSON.stringify(data),
       });
-      if (!res.ok) throw new Error("A Pluggy não conseguiu concluir a solicitação. Tente novamente.");
-      return res.json();
+      if (!res.ok) {
+        const stage = path.startsWith("/items/") ? "consulta da conexão" :
+          path.startsWith("/accounts?") ? "consulta dos cartões" :
+          path.startsWith("/v2/transactions?") ? "consulta das compras" :
+          path.startsWith("/bills?") ? "consulta da fatura" : "solicitação";
+        const hint = res.status === 401 || res.status === 403
+          ? " Confira as credenciais do Passport e a conexão selecionada em Acesso via API."
+          : res.status === 429 ? " Aguarde alguns minutos antes de tentar novamente." : "";
+        throw new Error(`A Pluggy recusou a ${stage} (HTTP ${res.status}).${hint}`);
+      }
+      return res.status === 204 ? null : res.json();
     };
     if (body.action === "token") {
       let itemId: string | undefined;
@@ -122,6 +145,7 @@ Deno.serve(async (req: Request) => {
       if (page >= (data.totalPages ?? 1)) break;
     }
     let imported = 0;
+    let purchaseWarning: string | null = null;
     for (const account of accounts) {
       const credit = account.creditData ?? {};
       const limit = finite(credit.creditLimit);
@@ -158,7 +182,13 @@ Deno.serve(async (req: Request) => {
       do {
         const params = new URLSearchParams({ accountId: account.id, pageSize: "500" });
         if (after) params.set("after", after);
-        const page = await pluggy(`/v2/transactions?${params}`);
+        let page: any;
+        try {
+          page = await pluggy(`/v2/transactions?${params}`);
+        } catch (error) {
+          purchaseWarning = error instanceof Error ? error.message : "Não foi possível consultar as compras.";
+          break;
+        }
         const rows = (page.results ?? []).flatMap((tx: any) => {
           const amount = finite(tx.amount);
           const description = String(tx.description || "Compra no cartão").slice(0, 250);
@@ -184,10 +214,13 @@ Deno.serve(async (req: Request) => {
         if (after) seen.add(after);
       } while (after);
     }
-    await db(`bank_connections?user_id=eq.${user.id}&item_id=eq.${item.id}`, "PATCH", {
-      synced_at: new Date().toISOString(),
-    });
-    return json({ status: "UPDATED", cards: accounts.length, transactions: imported });
+    if (!purchaseWarning) {
+      await db(`bank_connections?user_id=eq.${user.id}&item_id=eq.${item.id}`, "PATCH", {
+        synced_at: new Date().toISOString(),
+      });
+    }
+    return json({ status: "UPDATED", cards: accounts.length, transactions: imported,
+      warning: purchaseWarning ? `Cartões importados. Compras incompletas. ${purchaseWarning}` : undefined });
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "Falha na integração." }, 502);
   }

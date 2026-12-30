@@ -74,7 +74,7 @@ export async function syncPluggyItem(itemId: string, refresh = false) {
     }
   }
   for (let attempt = 0; attempt < 30; attempt++) {
-    const result = await pluggyRequest<{ status: string; cards?: number; transactions?: number }>('sync', itemId);
+    const result = await pluggyRequest<{ status: string; cards?: number; transactions?: number; warning?: string }>('sync', itemId);
     if (result.status === 'UPDATED') return result;
     await new Promise((resolve) => window.setTimeout(resolve, 2000));
   }

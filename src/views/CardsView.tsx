@@ -56,7 +56,7 @@ export function CardsView() {
       await reloadBankData();
       const list = await pluggyRequest<{ connections: BankConnection[] }>('list');
       setConnections(list.connections);
-      setBankMessage(result.cards ? 'Cartões e compras sincronizados.' : 'O banco não disponibilizou cartões de crédito nesta conexão.');
+      setBankMessage(result.warning ?? (result.cards ? 'Cartões e compras sincronizados.' : 'O banco não disponibilizou cartões de crédito nesta conexão.'));
     } catch (error) {
       setBankMessage(error instanceof Error ? error.message : 'Falha ao sincronizar.');
     } finally {
@@ -109,7 +109,7 @@ export function CardsView() {
     setBankBusy(true);
     setBankMessage('Importando a conexão do Passport...');
     try {
-      const result = await pluggyRequest<{ status: string; cards?: number }>('passport');
+      const result = await pluggyRequest<{ status: string; cards?: number; warning?: string }>('passport');
       if (result.status !== 'UPDATED') {
         setBankMessage('O Passport ainda está atualizando a conexão. Tente novamente mais tarde.');
         return;
@@ -117,9 +117,10 @@ export function CardsView() {
       await reloadBankData();
       const list = await pluggyRequest<{ connections: BankConnection[] }>('list');
       setConnections(list.connections);
-      setBankMessage(result.cards ? 'Cartões do Passport importados.' : 'O Passport não retornou cartões nesta conexão.');
+      setBankMessage(result.warning ?? (result.cards ? 'Cartões do Passport importados.' : 'O Passport não retornou cartões nesta conexão.'));
     } catch (error) {
       setBankMessage(error instanceof Error ? error.message : 'Não foi possível importar do Passport.');
+      try { await reloadBankData(); } catch { /* Preserve the original import error. */ }
     } finally {
       setBankBusy(false);
     }
@@ -325,8 +326,8 @@ export function CardsView() {
               </div>
 
               {card.externalAccountId && (
-                <details className="border-t border-outline pt-3">
-                  <summary className="cursor-pointer text-[14px] text-primary">Ver compras importadas</summary>
+                <details open className="border-t border-outline pt-3">
+                  <summary className="cursor-pointer text-[14px] font-semibold text-primary">Compras importadas</summary>
                   <div className="mt-3 flex flex-col gap-2">
                     {state.transactions.filter((tx) => tx.cardId === card.id && tx.externalId)
                       .sort((a, b) => b.date.localeCompare(a.date))
