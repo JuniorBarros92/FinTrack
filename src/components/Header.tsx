@@ -1,4 +1,4 @@
-import { Bell, CheckCheck, Menu } from 'lucide-react';
+import { Bell, CheckCheck, ChevronRight, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
 import { ROUTE_TITLES } from './Sidebar';
@@ -57,7 +57,9 @@ export function Header({ onOpenSidebar }: { onOpenSidebar: () => void }) {
         >
           <Menu className="w-5 h-5" aria-hidden="true" />
         </button>
-        <h1 className="font-headline text-[20px] leading-7 font-semibold tracking-[-0.2px] text-on-surface truncate">
+        <span className="hidden sm:inline text-[13px] font-medium text-on-surface-muted">Finanças pessoais</span>
+        <ChevronRight className="hidden sm:block w-4 h-4 text-on-surface-subtle shrink-0" aria-hidden="true" />
+        <h1 className="font-headline text-[20px] leading-7 font-semibold tracking-[-0.4px] text-on-surface truncate">
           {ROUTE_TITLES[activeRoute]}
         </h1>
       </div>

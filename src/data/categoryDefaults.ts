@@ -20,6 +20,9 @@ const defaults: Record<TransactionType, Array<Pick<Category, 'name' | 'color' | 
   ],
   receita: [
     { name: 'Salário', color: '#10B981', icon: 'payments' },
+    { name: 'Ganho diário', color: '#06B6D4', icon: 'trending_up' },
+    { name: 'Freelance', color: '#8B5CF6', icon: 'work' },
+    { name: 'Comissão', color: '#FB923C', icon: 'payments' },
     { name: 'Renda extra', color: '#4D8EFF', icon: 'work' },
     { name: 'Rendimentos', color: '#F59E0B', icon: 'trending_up' },
     { name: 'Outros', color: '#A5ABBF', icon: 'receipt' },

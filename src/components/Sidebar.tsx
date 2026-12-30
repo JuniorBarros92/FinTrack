@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Landmark,
   CreditCard,
   Flag,
   LayoutDashboard,
@@ -23,13 +24,22 @@ interface NavItem {
 
 const PRIMARY_NAV: NavItem[] = [
   { id: 'dashboard', label: 'Despesas', icon: TrendingDown },
-  { id: 'ganhos', label: 'Ganhos', icon: TrendingUp },
   { id: 'transacoes', label: 'Transações', icon: ReceiptText },
+  { id: 'ganhos', label: 'Ganhos', icon: TrendingUp },
+];
+
+const ORGANIZATION_NAV: NavItem[] = [
+  { id: 'contas', label: 'Contas', icon: Landmark },
   { id: 'cartoes', label: 'Cartões', icon: CreditCard },
   { id: 'categorias', label: 'Categorias', icon: Tags },
   { id: 'orcamentos', label: 'Orçamentos', icon: PieChart },
   { id: 'metas', label: 'Metas financeiras', icon: Flag },
   { id: 'relatorios', label: 'Relatórios', icon: BarChart3 },
+];
+
+const NAV_GROUPS = [
+  { title: 'Movimentações', items: PRIMARY_NAV },
+  { title: 'Organização', items: ORGANIZATION_NAV },
 ];
 
 export const ROUTE_TITLES: Record<NavRoute, string> = {
@@ -73,7 +83,7 @@ export function Sidebar({
       {/* Fixed Left Sidebar */}
       <aside
         aria-label="Menu lateral"
-        className={`fixed inset-y-0 left-0 z-40 w-64 min-h-screen bg-surface-card border-r border-outline flex flex-col justify-between transition-transform duration-200 ease-out lg:translate-x-0 ${
+        className={`app-sidebar fixed inset-y-0 left-0 z-40 w-64 min-h-screen border-r border-outline flex flex-col justify-between transition-transform duration-200 ease-out lg:translate-x-0 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -85,11 +95,12 @@ export function Sidebar({
               onClick={() => handleNavigate('dashboard')}
               className="flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-lg cursor-pointer"
             >
-              <div className="w-9 h-9 rounded-xl bg-primary flex items-center justify-center text-on-primary shrink-0">
+              <div className="brand-mark w-10 h-10 rounded-2xl flex items-center justify-center shrink-0">
                 <TrendingUp className="w-5 h-5 stroke-[2.2]" aria-hidden="true" />
               </div>
-              <span className="font-title text-[18px] leading-6 font-semibold text-on-surface tracking-[-0.1px] whitespace-nowrap">
-                FinTrack
+              <span className="flex flex-col text-left">
+                <span className="font-title text-[20px] leading-6 font-bold text-on-surface tracking-[-0.7px]">FinTrack</span>
+                <span className="text-[11px] text-on-surface-muted">Finanças pessoais</span>
               </span>
             </button>
             <button
@@ -103,8 +114,11 @@ export function Sidebar({
           </div>
 
           {/* Primary Navigation */}
-          <nav aria-label="Navegação principal" className="flex flex-col gap-1">
-            {PRIMARY_NAV.map((item) => {
+          <nav aria-label="Navegação principal" className="flex flex-col gap-5">
+            {NAV_GROUPS.map(({ title, items }) => (
+              <div key={title} className="flex flex-col gap-1">
+              <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-on-surface-subtle">{title}</p>
+              {items.map((item) => {
               const Icon = item.icon;
               const isActive = activeRoute === item.id;
               return (
@@ -113,9 +127,9 @@ export function Sidebar({
                   type="button"
                   onClick={() => handleNavigate(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  className={`nav-link w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     isActive
-                      ? 'bg-primary-container text-on-primary-container font-semibold'
+                      ? 'nav-active text-on-primary-container font-semibold'
                       : 'text-on-surface-muted hover:bg-surface-elevated hover:text-on-surface font-medium'
                   }`}
                 >
@@ -128,7 +142,9 @@ export function Sidebar({
                   </span>
                 </button>
               );
-            })}
+              })}
+              </div>
+            ))}
           </nav>
         </div>
 

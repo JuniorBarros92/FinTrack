@@ -2,6 +2,7 @@ import {
   Calendar,
   ChevronDown,
   PiggyBank,
+  Plus,
   TrendingDown,
   TrendingUp,
   Wallet,
@@ -86,31 +87,41 @@ export function DashboardView() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Greeting + Monthly Period Selector */}
-      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="font-headline text-[24px] leading-8 font-semibold tracking-[-0.3px] text-on-surface">
-            Olá, {state.profile.firstName}!
-          </h2>
-          <p className="font-body text-[14px] leading-[22px] text-on-surface-muted">
-            Acompanhe o desempenho das suas finanças e metas neste mês.
-          </p>
+      <section className="finance-hero">
+        <div className="hero-pattern" aria-hidden="true">
+          <svg viewBox="0 0 480 260" fill="none" preserveAspectRatio="xMidYMid slice">
+            {Array.from({ length: 13 }, (_, index) => (
+              <path key={index} d={`M ${90 + index * 13} 290 C ${80 + index * 13} 140, ${270 + index * 12} 150, ${350 + index * 12} -35`}
+                stroke="currentColor" strokeWidth="1" />
+            ))}
+          </svg>
         </div>
-
+        <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex flex-col gap-2">
+            <p className="text-[13px] font-medium text-emerald-100/80">Olá, {state.profile.firstName}!</p>
+            <h2 className="text-[28px] sm:text-[34px] leading-tight font-bold tracking-[-1px] text-white">Despesas do mês</h2>
+            <p className="text-[32px] sm:text-[40px] font-semibold tracking-[-1.5px] text-white tabular-nums">
+              {formatCurrency(summary.expenses, currency, hide)}
+            </p>
+            <button type="button" onClick={() => openNewTxModal({ type: 'despesa' })}
+              className="mt-2 self-start inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[14px] font-semibold text-emerald-950 hover:bg-emerald-50 transition-colors">
+              <Plus className="w-4 h-4" aria-hidden="true" /> Registrar despesa
+            </button>
+          </div>
         <div className="flex items-center gap-2 shrink-0">
           <label htmlFor="period-select" className="sr-only">
             Selecionar período mensal
           </label>
           <div className="relative flex items-center">
             <Calendar
-              className="w-[18px] h-[18px] text-on-surface-muted absolute left-3 pointer-events-none"
+              className="w-[18px] h-[18px] text-emerald-100 absolute left-3 pointer-events-none"
               aria-hidden="true"
             />
             <select
               id="period-select"
               value={selectedPeriod}
               onChange={(e) => setSelectedPeriod(e.target.value)}
-              className="appearance-none rounded-xl bg-surface-card border border-outline-strong pl-10 pr-9 py-2.5 text-[14px] font-label font-medium text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
+              className="hero-select appearance-none rounded-xl pl-10 pr-9 py-2.5 text-[14px] font-label font-medium text-white focus:ring-2 focus:ring-emerald-300 focus:outline-none cursor-pointer"
             >
               {availablePeriods.map((period) => (
                 <option key={period} value={period}>
@@ -119,10 +130,11 @@ export function DashboardView() {
               ))}
             </select>
             <ChevronDown
-              className="w-4 h-4 text-on-surface-muted absolute right-3 pointer-events-none"
+              className="w-4 h-4 text-emerald-100 absolute right-3 pointer-events-none"
               aria-hidden="true"
             />
           </div>
+        </div>
         </div>
       </section>
 

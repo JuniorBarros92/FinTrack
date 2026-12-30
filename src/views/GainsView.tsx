@@ -1,8 +1,8 @@
-import { ArrowDownRight, ArrowUpRight, Plus, Wallet } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, CalendarDays, Plus, Wallet } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useFinance } from '../context/FinanceContext';
 import { getCategoryOptions } from '../data/categoryDefaults';
-import { formatCurrency, getPeriodLabel, localDateString } from '../utils/format';
+import { formatCurrency, formatDateBR, getPeriodLabel, localDateString } from '../utils/format';
 
 export function GainsView() {
   const { state, selectedPeriod, setSelectedPeriod, availablePeriods, addTransaction } = useFinance();
@@ -19,6 +19,12 @@ export function GainsView() {
   const income = periodTransactions.filter((tx) => tx.type === 'receita').reduce((sum, tx) => sum + tx.amount, 0);
   const expenses = periodTransactions.filter((tx) => tx.type === 'despesa').reduce((sum, tx) => sum + tx.amount, 0);
   const balance = income - expenses;
+  const incomeHistory = periodTransactions.filter((tx) => tx.type === 'receita')
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const todayIncome = incomeHistory.filter((tx) => tx.date === localDateString())
+    .reduce((sum, tx) => sum + tx.amount, 0);
+  const salary = incomeHistory.filter((tx) => tx.category.toLocaleLowerCase('pt-BR') === 'salário')
+    .reduce((sum, tx) => sum + tx.amount, 0);
 
   const saveIncome = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -67,7 +73,7 @@ export function GainsView() {
         </label>
       </section>
 
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <article className="rounded-2xl bg-surface-card border border-outline p-5 flex items-center gap-4">
           <span className="w-11 h-11 rounded-xl bg-success-container text-on-success-container inline-flex items-center justify-center">
             <Wallet className="w-5 h-5" aria-hidden="true" />
@@ -75,6 +81,28 @@ export function GainsView() {
           <div>
             <p className="text-[13px] text-on-surface-muted">Ganhos registrados</p>
             <p className="mt-1 text-[22px] font-semibold text-on-surface tabular-nums">{formatCurrency(income, state.profile.currency, state.profile.hideBalances)}</p>
+          </div>
+        </article>
+        <article className="rounded-2xl bg-surface-card border border-outline p-5 flex items-center gap-4">
+          <span className="w-11 h-11 rounded-xl bg-info-container text-on-info-container inline-flex items-center justify-center shrink-0">
+            <CalendarDays className="w-5 h-5" aria-hidden="true" />
+          </span>
+          <div>
+            <p className="text-[13px] text-on-surface-muted">Ganhos hoje</p>
+            <p className="mt-1 text-[22px] font-semibold text-on-surface tabular-nums">
+              {formatCurrency(todayIncome, state.profile.currency, state.profile.hideBalances)}
+            </p>
+          </div>
+        </article>
+        <article className="rounded-2xl bg-surface-card border border-outline p-5 flex items-center gap-4">
+          <span className="w-11 h-11 rounded-xl bg-success-container text-on-success-container inline-flex items-center justify-center shrink-0">
+            <ArrowUpRight className="w-5 h-5" aria-hidden="true" />
+          </span>
+          <div>
+            <p className="text-[13px] text-on-surface-muted">Salário no mês</p>
+            <p className="mt-1 text-[22px] font-semibold text-on-surface tabular-nums">
+              {formatCurrency(salary, state.profile.currency, state.profile.hideBalances)}
+            </p>
           </div>
         </article>
         <article className="rounded-2xl bg-surface-card border border-outline p-5 flex items-center gap-4">
@@ -86,6 +114,26 @@ export function GainsView() {
             <p className="mt-1 text-[22px] font-semibold text-on-surface tabular-nums">{formatCurrency(balance, state.profile.currency, state.profile.hideBalances)}</p>
           </div>
         </article>
+      </section>
+
+      <section className="rounded-2xl bg-surface-card border border-outline p-5 lg:p-6">
+        <h3 className="font-title text-[18px] font-semibold text-on-surface">Histórico de ganhos</h3>
+        <p className="mt-1 text-[13px] text-on-surface-muted">Entradas registradas no mês selecionado.</p>
+        {incomeHistory.length ? (
+          <ul className="mt-4 divide-y divide-outline">
+            {incomeHistory.map((tx) => (
+              <li key={tx.id} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="font-medium text-on-surface">{tx.description}</p>
+                  <p className="text-[13px] text-on-surface-muted">{tx.category} · {formatDateBR(tx.date)}</p>
+                </div>
+                <span className="font-semibold text-primary tabular-nums">
+                  {formatCurrency(tx.amount, state.profile.currency, state.profile.hideBalances)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mt-4 text-[14px] text-on-surface-muted">Nenhum ganho registrado neste mês.</p>}
       </section>
 
       <section className="rounded-2xl bg-surface-card border border-outline p-5 lg:p-6">
